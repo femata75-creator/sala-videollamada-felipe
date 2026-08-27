@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sala de Videollamada | Felipe Mata</title>
+  <style>
+    :root{--bg:#081426;--card:#10233d;--accent:#d9b45b;--text:#fff;--muted:#b7c5d8;--ok:#2dbb73;--danger:#d9534f;}
+    *{box-sizing:border-box} body{margin:0;font-family:Arial,Helvetica,sans-serif;background:linear-gradient(135deg,#07111f,#15385c);color:var(--text);min-height:100vh}
+    .wrap{max-width:1100px;margin:auto;padding:24px}.brand{text-align:center;margin-bottom:20px}.brand h1{margin:0;font-size:clamp(28px,5vw,48px)}.brand p{color:var(--muted);font-size:18px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:rgba(16,35,61,.94);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:20px;box-shadow:0 14px 45px rgba(0,0,0,.25)}
+    label{display:block;margin:10px 0 6px;font-weight:bold}input{width:100%;padding:14px;border-radius:12px;border:1px solid #49617e;background:#0b1b31;color:#fff;font-size:16px}
+    button{border:0;border-radius:12px;padding:13px 16px;font-weight:bold;font-size:16px;cursor:pointer;margin:5px 5px 5px 0}.gold{background:var(--accent);color:#132238}.green{background:var(--ok);color:#fff}.red{background:var(--danger);color:#fff}.ghost{background:#23476d;color:#fff}
+    video{width:100%;background:#000;border-radius:16px;aspect-ratio:16/9;object-fit:cover}.status{padding:10px 12px;border-radius:10px;background:#0b1b31;color:var(--muted);margin-top:12px;min-height:42px}
+    .small{font-size:14px;color:var(--muted);line-height:1.5}.controls{margin-top:10px}.full{grid-column:1/-1}.sharebox{display:flex;gap:8px}.sharebox input{flex:1}
+    .pill{display:inline-block;padding:7px 10px;border-radius:999px;background:#173a5c;color:#d9e7f6;font-size:13px;margin-bottom:8px}.footer{text-align:center;color:#9fb1c8;margin-top:20px;font-size:14px}
+    @media(max-width:800px){.grid{grid-template-columns:1fr}.full{grid-column:auto}.sharebox{flex-direction:column}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <div class="pill">Atención privada por videollamada</div>
+    <h1>Felipe Mata</h1>
+    <p>Sala de atención y asesoría en línea</p>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Identificación</h2>
+      <label for="name">Tu nombre</label>
+      <input id="name" placeholder="Ej. Juan Pérez" autocomplete="name" />
+      <label for="room">Código de sala</label>
+      <input id="room" placeholder="Ej. FELIPE-1234" />
+      <div class="controls">
+        <button class="gold" id="createRoom">Crear sala</button>
+        <button class="ghost" id="joinRoom">Entrar a sala</button>
+      </div>
+      <div id="roomStatus" class="status">Crea una sala o escribe un código para entrar.</div>
+    </section>
+
+    <section class="card">
+      <h2>2. Cámara y micrófono</h2>
+      <video id="localVideo" autoplay muted playsinline></video>
+      <div class="controls">
+        <button class="green" id="startMedia">Autorizar cámara y micrófono</button>
+        <button class="ghost" id="toggleMic" disabled>Silenciar</button>
+        <button class="ghost" id="toggleCam" disabled>Apagar cámara</button>
+      </div>
+      <p class="small">El navegador pedirá permiso antes de usar tu cámara o micrófono. La sala no puede activarlos sin tu autorización.</p>
+    </section>
+
+    <section class="card full">
+      <h2>3. Videollamada</h2>
+      <video id="remoteVideo" autoplay playsinline></video>
+      <div class="controls">
+        <button class="green" id="callBtn" disabled>Iniciar llamada</button>
+        <button class="red" id="hangupBtn" disabled>Terminar llamada</button>
+      </div>
+      <div id="callStatus" class="status">Esperando conexión…</div>
+    </section>
+
+    <section class="card full">
+      <h2>Invitar a otra persona</h2>
+      <div class="sharebox">
+        <input id="inviteLink" readonly placeholder="Aquí aparecerá el enlace de invitación" />
+        <button class="gold" id="copyLink">Copiar enlace</button>
+      </div>
+      <div style="margin-top:16px;text-align:center"><img id="qrImg" alt="Código QR de invitación" style="width:220px;max-width:70vw;background:white;padding:10px;border-radius:14px;display:none"><p class="small">El QR aparecerá al crear o entrar a una sala. La otra persona puede escanearlo para abrir directamente la invitación.</p></div>
+    </section>
+  </div>
+  <div class="footer">Felipe Mata · Atención y Asesoría</div>
+</div>
+
+<script>
+let localStream=null, pc=null, ws=null, currentRoom='';
+const localVideo=document.getElementById('localVideo');
+const remoteVideo=document.getElementById('remoteVideo');
+const roomInput=document.getElementById('room');
+const roomStatus=document.getElementById('roomStatus');
+const callStatus=document.getElementById('callStatus');
+const callBtn=document.getElementById('callBtn');
+const hangupBtn=document.getElementById('hangupBtn');
+const toggleMic=document.getElementById('toggleMic');
+const toggleCam=document.getElementById('toggleCam');
+
+const SIGNALING_URL = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`;
+
+function randomRoom(){return 'FELIPE-'+Math.floor(1000+Math.random()*9000)}
+function invite(){
+  if(!currentRoom) return;
+  const u=new URL(location.href);u.searchParams.set('room',currentRoom);
+  document.getElementById('inviteLink').value=u.toString();
+  const qr=document.getElementById('qrImg'); qr.src='/qr?text='+encodeURIComponent(u.toString()); qr.style.display='inline-block';
+}
+async function startMedia(){
+  try{
+    localStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+    localVideo.srcObject=localStream; callBtn.disabled=false; toggleMic.disabled=false; toggleCam.disabled=false;
+    callStatus.textContent='Cámara y micrófono autorizados.';
+  }catch(e){callStatus.textContent='No se pudo acceder a cámara/micrófono: '+e.message}
+}
+function connectSignal(){
+  if(ws && ws.readyState===WebSocket.OPEN) return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    try{
+      ws=new WebSocket(SIGNALING_URL);
+      ws.onopen=()=>{ws.send(JSON.stringify({type:'join',room:currentRoom,name:document.getElementById('name').value||'Invitado'}));resolve()};
+      ws.onerror=()=>reject(new Error('No se pudo conectar al servidor de señalización.'));
+      ws.onmessage=async ev=>{
+        const msg=JSON.parse(ev.data);
+        if(msg.type==='offer'){
+          await ensurePeer();
+          await pc.setRemoteDescription(msg.offer);
+          const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
+          ws.send(JSON.stringify({type:'answer',room:currentRoom,answer}));
+          callStatus.textContent='Llamada conectándose…';
+        } else if(msg.type==='answer'){
+          await pc.setRemoteDescription(msg.answer);
+        } else if(msg.type==='ice' && msg.candidate){
+          try{await pc.addIceCandidate(msg.candidate)}catch(e){}
+        } else if(msg.type==='peer-joined'){
+          callStatus.textContent='La otra persona ya está en la sala. Puedes iniciar la llamada.';
+        } else if(msg.type==='peer-left'){
+          callStatus.textContent='La otra persona salió de la sala.';
+          remoteVideo.srcObject=null;
+        }
+      }
+    }catch(e){reject(e)}
+  })
+}
+async function ensurePeer(){
+  if(pc) return;
+  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  if(localStream) localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
+  pc.ontrack=e=>{remoteVideo.srcObject=e.streams[0];callStatus.textContent='Videollamada conectada.';hangupBtn.disabled=false};
+  pc.onicecandidate=e=>{if(e.candidate && ws?.readyState===1) ws.send(JSON.stringify({type:'ice',room:currentRoom,candidate:e.candidate}))};
+  pc.onconnectionstatechange=()=>{if(['failed','disconnected','closed'].includes(pc.connectionState)) callStatus.textContent='Conexión finalizada o interrumpida.'}
+}
+async function setRoom(create){
+  currentRoom=create?randomRoom():roomInput.value.trim().toUpperCase();
+  if(!currentRoom){roomStatus.textContent='Escribe un código de sala.';return}
+  roomInput.value=currentRoom;invite();
+  roomStatus.textContent='Sala '+currentRoom+' lista. Conectando…';
+  try{await connectSignal();roomStatus.textContent='Sala '+currentRoom+' conectada al servicio.'}
+  catch(e){roomStatus.textContent='Sala creada, pero falta publicar el servidor de señalización para usarla por Internet.'}
+}
+async function call(){
+  if(!localStream){await startMedia();if(!localStream)return}
+  try{await connectSignal();await ensurePeer();const offer=await pc.createOffer();await pc.setLocalDescription(offer);ws.send(JSON.stringify({type:'offer',room:currentRoom,offer}));callStatus.textContent='Llamando…';hangupBtn.disabled=false}
+  catch(e){callStatus.textContent=e.message}
+}
+function hangup(){
+  if(pc){pc.close();pc=null} remoteVideo.srcObject=null;hangupBtn.disabled=true;callStatus.textContent='Llamada terminada.';
+}
+document.getElementById('startMedia').onclick=startMedia;
+document.getElementById('createRoom').onclick=()=>setRoom(true);
+document.getElementById('joinRoom').onclick=()=>setRoom(false);
+callBtn.onclick=call;hangupBtn.onclick=hangup;
+toggleMic.onclick=()=>{if(!localStream)return;const t=localStream.getAudioTracks()[0];t.enabled=!t.enabled;toggleMic.textContent=t.enabled?'Silenciar':'Activar micrófono'};
+toggleCam.onclick=()=>{if(!localStream)return;const t=localStream.getVideoTracks()[0];t.enabled=!t.enabled;toggleCam.textContent=t.enabled?'Apagar cámara':'Encender cámara'};
+document.getElementById('copyLink').onclick=async()=>{const i=document.getElementById('inviteLink');if(i.value){await navigator.clipboard.writeText(i.value);document.getElementById('copyLink').textContent='Copiado';setTimeout(()=>document.getElementById('copyLink').textContent='Copiar enlace',1300)}};
+const initial=new URLSearchParams(location.search).get('room');if(initial){roomInput.value=initial.toUpperCase();currentRoom=roomInput.value;invite();}
+</script>
+</body>
+</html>
